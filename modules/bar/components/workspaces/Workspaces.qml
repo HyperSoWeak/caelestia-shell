@@ -56,12 +56,6 @@ ClipRect {
 
     property real blur: onSpecial ? 1 : 0
 
-    Binding on activeWsId {
-        when: (root.monitor?.activeWorkspace?.id ?? 0) > 0
-        value: root.monitor?.activeWorkspace?.id ?? 1
-        restoreMode: Binding.RestoreNone
-    }
-
     function workspaceIndex(id: int): int {
         if (!Config.bar.workspaces.showUnoccupied)
             return wsIds.indexOf(id);
@@ -77,6 +71,12 @@ ClipRect {
 
     color: Colours.tPalette.m3surfaceContainer
     radius: Tokens.rounding.full
+
+    Binding on activeWsId {
+        when: (root.monitor?.activeWorkspace?.id ?? 0) > 0
+        value: root.monitor?.activeWorkspace?.id ?? 1
+        restoreMode: Binding.RestoreNone
+    }
 
     Item {
         anchors.fill: parent

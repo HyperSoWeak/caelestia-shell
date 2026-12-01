@@ -13,9 +13,9 @@ import qs.components.containers
 import qs.components.controls
 import qs.components.effects
 import qs.components.misc
-import qs.modules.dashboard.media
 import qs.services
 import qs.utils
+import qs.modules.dashboard.media
 
 Scope {
     id: root
@@ -50,25 +50,6 @@ Scope {
         StyledWindow {
             id: win
 
-            screen: Screens.screens.find(s => s.name === adapter.screen) ?? Screens.screens[0]
-            name: "lyrics"
-            WlrLayershell.exclusionMode: ExclusionMode.Ignore
-            WlrLayershell.layer: WlrLayer.Overlay
-            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-
-            // Fullscreen transparent surface so dragging only moves an item instead of reconfiguring the surface
-            mask: Region {
-                x: box.x
-                y: box.y
-                width: box.width
-                height: box.height
-            }
-
-            anchors.top: true
-            anchors.bottom: true
-            anchors.left: true
-            anchors.right: true
-
             function commitPosition(): void {
                 // Box may have been dragged past the edge, so pick the screen containing its centre
                 const cx = win.screen.x + box.x + box.width / 2;
@@ -90,6 +71,25 @@ Scope {
                 box.implicitWidth = Qt.binding(() => adapter.width);
                 box.implicitHeight = Qt.binding(() => adapter.height);
             }
+
+            screen: Screens.screens.find(s => s.name === adapter.screen) ?? Screens.screens[0]
+            name: "lyrics"
+            WlrLayershell.exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.layer: WlrLayer.Overlay
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+            // Fullscreen transparent surface so dragging only moves an item instead of reconfiguring the surface
+            mask: Region {
+                x: box.x
+                y: box.y
+                width: box.width
+                height: box.height
+            }
+
+            anchors.top: true
+            anchors.bottom: true
+            anchors.left: true
+            anchors.right: true
 
             Timer {
                 running: Players.active?.isPlaying ?? false

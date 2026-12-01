@@ -2,11 +2,11 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Layouts
-import Caelestia.Config
 import Quickshell
 import Quickshell.Io
 import Quickshell.Wayland
 import Caelestia
+import Caelestia.Config
 import Caelestia.I18n
 import qs.components
 import qs.components.controls
@@ -23,31 +23,6 @@ MouseArea {
     readonly property string captureMode: loader.menuMode ? loader.captureMode : "auto"
     readonly property bool snapshotReady: screencopy.item ? screencopy.item.hasContent : false
     property int menuIndex: 0
-
-    function chooseMode(index: int): void {
-        if (!snapshotReady)
-            return;
-        if (index === 0) {
-            loader.captureMode = "fullscreen";
-            onClient = false;
-            sx = sy = 0;
-            ex = screen.width;
-            ey = screen.height;
-            save();
-        } else {
-            loader.captureMode = index === 1 ? "window" : "region";
-        }
-    }
-
-    onCaptureModeChanged: {
-        if (captureMode === "region") {
-            onClient = false;
-            sx = sy = ex = ey = 0;
-        } else if (captureMode === "window") {
-            onClient = false;
-            checkClientRects(mouseX, mouseY);
-        }
-    }
 
     property real realBorderWidth: onClient ? (Hypr.options["general:border_size"] ?? 1) : 2
     property real realRounding: onClient ? (Hypr.options["decoration:rounding"] ?? 0) : 0
@@ -82,6 +57,21 @@ MouseArea {
                 return !ac - !bc; // Missing IPC last
             return (bc.pinned - ac.pinned) || ((bc.fullscreen !== 0) - (ac.fullscreen !== 0)) || (bc.floating - ac.floating);
         });
+    }
+
+    function chooseMode(index: int): void {
+        if (!snapshotReady)
+            return;
+        if (index === 0) {
+            loader.captureMode = "fullscreen";
+            onClient = false;
+            sx = sy = 0;
+            ex = screen.width;
+            ey = screen.height;
+            save();
+        } else {
+            loader.captureMode = index === 1 ? "window" : "region";
+        }
     }
 
     function checkClientRects(x: real, y: real): void {
@@ -132,6 +122,16 @@ MouseArea {
     onClientsChanged: checkClientRects(mouseX, mouseY)
 
     anchors.fill: parent
+    onCaptureModeChanged: {
+        if (captureMode === "region") {
+            onClient = false;
+            sx = sy = ex = ey = 0;
+        } else if (captureMode === "window") {
+            onClient = false;
+            checkClientRects(mouseX, mouseY);
+        }
+    }
+
     opacity: 0
     hoverEnabled: true
     cursorShape: Qt.CrossCursor
@@ -374,9 +374,18 @@ MouseArea {
 
                 Repeater {
                     model: [
-                        { label: "Full screen", icon: "desktop_windows" },
-                        { label: "Window", icon: "select_window" },
-                        { label: "Region", icon: "crop_free" }
+                        {
+                            label: "Full screen",
+                            icon: "desktop_windows"
+                        },
+                        {
+                            label: "Window",
+                            icon: "select_window"
+                        },
+                        {
+                            label: "Region",
+                            icon: "crop_free"
+                        }
                     ]
 
                     delegate: IconTextButton {
@@ -400,10 +409,11 @@ MouseArea {
                         onClicked: root.chooseMode(index)
 
                         Connections {
-                            target: option.stateLayer
                             function onEntered(): void {
                                 root.menuIndex = option.index;
                             }
+
+                            target: option.stateLayer
                         }
                     }
                 }

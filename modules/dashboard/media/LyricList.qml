@@ -261,6 +261,15 @@ Item {
             anchors.right: lyrics.contentItem.right
             implicitHeight: lines.implicitHeight
 
+            layer.enabled: effectScale > 0
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: Colours.palette.m3primary
+                shadowOpacity: 0.5 * lyric.effectScale
+                shadowBlur: 0.6 * lyric.effectScale
+                blur: 0.4 * lyric.effectScale
+            }
+
             Column {
                 id: lines
 
@@ -293,15 +302,6 @@ Item {
                     font: Tokens.font.body.small
                     wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                 }
-            }
-
-            layer.enabled: effectScale > 0
-            layer.effect: MultiEffect {
-                shadowEnabled: true
-                shadowColor: Colours.palette.m3primary
-                shadowOpacity: 0.5 * lyric.effectScale
-                shadowBlur: 0.6 * lyric.effectScale
-                blur: 0.4 * lyric.effectScale
             }
 
             Behavior on effectScale {

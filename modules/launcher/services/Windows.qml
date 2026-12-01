@@ -14,15 +14,15 @@ Searcher {
         return search.slice(`${GlobalConfig.launcher.actionPrefix}window `.length);
     }
 
+    function selector(item: var): string {
+        return `${item.title} ${item.appClass}`;
+    }
+
     // Most recently focused first; the current window goes last so Enter switches to the previous one
     list: [...variants.instances].sort((a, b) => a.order - b.order)
     keys: ["title", "appClass"]
     weights: [0.6, 0.4]
     useFuzzy: GlobalConfig.launcher.useFuzzy.actions
-
-    function selector(item: var): string {
-        return `${item.title} ${item.appClass}`;
-    }
 
     Variants {
         id: variants

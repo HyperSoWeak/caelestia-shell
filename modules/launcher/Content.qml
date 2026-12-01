@@ -48,6 +48,13 @@ Item {
     SearchBar {
         id: search
 
+        function applyPendingText(): void {
+            if (root.screenState.launcherText) {
+                text = root.screenState.launcherText;
+                root.screenState.launcherText = "";
+            }
+        }
+
         objectName: "launcherSearch"
 
         anchors.left: parent.left
@@ -104,13 +111,6 @@ Item {
             } else if (event.key === Qt.Key_Backtab || (event.key === Qt.Key_Tab && (event.modifiers & Qt.ShiftModifier))) {
                 list.currentList?.decrementCurrentIndex();
                 event.accepted = true;
-            }
-        }
-
-        function applyPendingText(): void {
-            if (root.screenState.launcherText) {
-                text = root.screenState.launcherText;
-                root.screenState.launcherText = "";
             }
         }
 
