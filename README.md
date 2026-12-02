@@ -14,6 +14,8 @@
 > This is a personal fork of [caelestia-dots/shell](https://github.com/caelestia-dots/shell).
 > The rest of this README is upstream's.
 >
+> Full behavior, local dependencies, build/update steps and verification: [Fork guide](docs/FORK.md).
+>
 > **Changes in this fork**
 >
 > - **Bar:** each monitor's active window title shows that monitor's own window, not the globally focused one
