@@ -1078,10 +1078,20 @@ void Lyrics::loadExtras() {
         const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
         const QJsonArray songs = doc.object().value(u"result"_s).toObject().value(u"songs"_s).toArray();
         // Player titles are often romanized (e.g. "Kataomoi" for カタオモイ), so fall back to
-        // artist + duration; applyExtras rejects the result if the lyrics don't line up.
+        // artist + duration, then duration alone; applyExtras rejects the result if the lyrics don't line up.
         qint64 id = bestNetEaseMatch(songs);
         if (id < 0) {
             id = bestNetEaseMatch(songs, false);
+        }
+        if (id < 0) {
+            // Artist may be romanized too (e.g. "Yuuri" for 優里), so take the first hit by duration
+            for (const auto& value : songs) {
+                const QJsonObject song = value.toObject();
+                if (durationMatches(m_duration, song.value(u"duration"_s).toDouble() / 1000.0)) {
+                    id = static_cast<qint64>(song.value(u"id"_s).toDouble());
+                    break;
+                }
+            }
         }
         if (id >= 0) {
             fetchExtras(QString::number(id), reqId);
