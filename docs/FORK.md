@@ -83,6 +83,11 @@ Sources: `modules/lock/`, `daemons/IdleMonitors.qml`, `assets/pam.d/fprint`.
 
 - Falls back to plain, unsynced lyrics when timed lyrics are unavailable.
 - Adds lrclib search and OpenCC Traditional/Simplified metadata matching.
+- Adds a YouTube Music backend for official timed lyrics when playing in Pear
+  Desktop. Enable Pear's API Server plugin (hostname `127.0.0.1`) and allow
+  `caelestia-shell` once; the token is stored in
+  `~/.local/state/caelestia/lyrics/pear-token`. Auto order: local, YouTube Music,
+  the saved per-track choice, lrclib, NetEase.
 - Provides a floating lyrics panel, with dragging, resizing, and optional
   romanization and translation for Japanese tracks. Auxiliary lines are aligned
   with the primary lyrics using fuzzy matching.

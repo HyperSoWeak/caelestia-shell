@@ -11,7 +11,7 @@ import qs.modules.nexus.common
 PageBase {
     id: root
 
-    // Lyrics backends, ordered to match config::LyricsBackend (Auto, Local, LRCLIB, NetEase)
+    // Lyrics backends, ordered to match config::LyricsBackend (Auto, Local, LRCLIB, NetEase, YouTube)
     readonly property list<MenuItem> lyricsItems: [
         MenuItem {
             text: Tr.trCtx("Auto", "lyrics backend")
@@ -24,6 +24,9 @@ PageBase {
         },
         MenuItem {
             text: "NetEase"
+        },
+        MenuItem {
+            text: "YouTube Music"
         }
     ]
 

@@ -101,6 +101,8 @@ private:
     void tryLrclib(int reqId);
     void tryLrclibSearch(int reqId, bool simplified = false);
     void tryNetEase(int reqId);
+    void tryYouTube(int reqId, bool authRetried = false);
+    void requestPearToken(int reqId);
     void chainNext(LyricsBackend justFailed, int reqId);
 
     void searchLrclibCandidates(int reqId);
@@ -108,7 +110,9 @@ private:
 
     void fetchLrclibById(const QString& id, int reqId);
     void fetchNetEaseLyricsById(const QString& id, int reqId);
-    [[nodiscard]] qint64 bestNetEaseMatch(const QJsonArray& songs, bool matchTitle = true) const;
+    void fetchYouTubeLyrics(const QString& videoId, int reqId);
+    [[nodiscard]] qint64 bestNetEaseMatch(
+        const QJsonArray& songs, bool matchTitle = true, bool matchArtist = true) const;
 
     void loadExtras();
     void fetchExtras(const QString& netEaseId, int reqId);
@@ -116,6 +120,8 @@ private:
     void clearExtras();
 
     QNetworkReply* getJson(const QUrl& url, const QHash<QByteArray, QByteArray>& headers = {});
+    QNetworkReply* postJson(
+        const QUrl& url, const QJsonObject& body, const QHash<QByteArray, QByteArray>& headers = {});
     void trackReply(int reqId, QNetworkReply* reply);
 
     void onPreferredBackendConfigChanged();
@@ -132,6 +138,7 @@ private:
 
     [[nodiscard]] static const QString& stateDir();
     [[nodiscard]] static const QString& cacheDir();
+    [[nodiscard]] static QString pearTokenPath();
     [[nodiscard]] static QString cachePathFor(LyricsBackend backend, const QString& id);
     [[nodiscard]] static QString readCachedLrc(LyricsBackend backend, const QString& id);
     static void writeCachedLrc(LyricsBackend backend, const QString& id, const QString& text);
@@ -149,6 +156,7 @@ private:
     LyricsBackend m_preferredBackend = LyricsBackend::Auto;
     QList<LyricCandidate> m_candidates;
     LyricCandidate m_selected;
+    LyricCandidate m_restored; // Saved selection for this track, tried after Local/YouTube in Auto mode
     bool m_loading = false;
     bool m_hasLyrics = false;
     bool m_synced = false;
@@ -163,6 +171,11 @@ private:
     bool m_hasRomanization = false;
     bool m_hasTranslation = false;
     QString m_netEaseId; // NetEase id of the shown lyrics, if they came from NetEase
+
+    // Pear Desktop API server token; YouTube lyrics are skipped for the session if access is denied
+    QString m_pearToken;
+    bool m_pearDenied = false;
+    bool m_pearAuthPending = false;
 
     QString m_artist;
     QString m_title;

@@ -4,6 +4,7 @@
 #include <qfileinfo.h>
 #include <qjsonarray.h>
 #include <qnetworkcookiejar.h>
+#include <qregularexpression.h>
 #include <qsavefile.h>
 #include <qset.h>
 #include <qurlquery.h>
@@ -36,6 +37,25 @@ constexpr qreal k_indexFudge = 0.1;
     static const QHash<QByteArray, QByteArray> k_h = {
         { "User-Agent"_ba, "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"_ba },
         { "Referer"_ba, "https://music.163.com/"_ba },
+    };
+    return k_h;
+}
+
+// Pear Desktop's API server plugin, which knows the YouTube video id of the playing track
+const QString k_pearApi = u"http://127.0.0.1:26538"_s;
+const QString k_pearClientId = u"caelestia-shell"_s;
+
+[[nodiscard]] QUrl innertubeUrl(const QString& endpoint) {
+    return QUrl(u"https://music.youtube.com/youtubei/v1/%1?prettyPrint=false"_s.arg(endpoint));
+}
+
+[[nodiscard]] QJsonObject innertubeContext(const QString& clientName, const QString& clientVersion) {
+    return { { u"client"_s, QJsonObject{ { u"clientName"_s, clientName }, { u"clientVersion"_s, clientVersion } } } };
+}
+
+[[nodiscard]] const QHash<QByteArray, QByteArray>& youTubeHeaders() {
+    static const QHash<QByteArray, QByteArray> k_h = {
+        { "User-Agent"_ba, "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"_ba },
     };
     return k_h;
 }
@@ -114,6 +134,13 @@ constexpr qreal k_indexFudge = 0.1;
     return result;
 }
 
+// Player titles often carry suffixes like "(Ado)" or "[MV]" that lyrics providers don't have
+[[nodiscard]] QString baseTitle(const QString& text) {
+    static const QRegularExpression k_re(u"\\s*[(\\[（【][^)\\]）】]*[)\\]）】]"_s);
+    const QString out = QString(text).remove(k_re).trimmed();
+    return out.isEmpty() ? text : out;
+}
+
 [[nodiscard]] bool artistMatches(const QString& expected, const QString& actual) {
     const QString a = metadataKey(expected);
     const QString b = metadataKey(actual);
@@ -167,6 +194,11 @@ Lyrics::Lyrics(QObject* parent)
     QObject::connect(paths, &config::UserPaths::lyricsDirChanged, this, &Lyrics::onLyricsDirChanged);
 
     loadLyricsMap();
+
+    QFile token(pearTokenPath());
+    if (token.open(QIODevice::ReadOnly)) {
+        m_pearToken = QString::fromUtf8(token.readAll()).trimmed();
+    }
 }
 
 QStringList Lyrics::lyrics() const {
@@ -235,7 +267,7 @@ void Lyrics::setSelectedCandidate(const LyricCandidate& value) {
     cancelInFlight();
     const int reqId = newRequestId();
 
-    if (b == LyricsBackend::LRCLIB || b == LyricsBackend::NetEase) {
+    if (b == LyricsBackend::LRCLIB || b == LyricsBackend::NetEase || b == LyricsBackend::YouTube) {
         const QString cached = readCachedLrc(b, value.id());
         if (!cached.isEmpty()) {
             const auto lines = parseLrc(cached);
@@ -255,6 +287,8 @@ void Lyrics::setSelectedCandidate(const LyricCandidate& value) {
         fetchLrclibById(value.id(), reqId);
     } else if (b == LyricsBackend::NetEase) {
         fetchNetEaseLyricsById(value.id(), reqId);
+    } else if (b == LyricsBackend::YouTube) {
+        fetchYouTubeLyrics(value.id(), reqId);
     } else if (b == LyricsBackend::Local) {
         // For local, the id is the file path. Read directly.
         QFile f(value.id());
@@ -565,7 +599,10 @@ void Lyrics::doLoad() {
     searchLrclibCandidates(reqId);
     searchNetEaseCandidates(reqId);
 
-    if (restored.isValid()) {
+    m_restored = restored;
+
+    // Auto mode looks for local and YouTube lyrics before falling back to the saved selection (see chainNext)
+    if (restored.isValid() && m_preferredBackend != LyricsBackend::Auto) {
         // Honor saved selection for this track
         m_settingFromPrefs = true;
         setSelectedCandidate(restored);
@@ -584,6 +621,9 @@ void Lyrics::doLoad() {
     case LyricsBackend::NetEase:
         tryNetEase(reqId);
         break;
+    case LyricsBackend::YouTube:
+        tryYouTube(reqId);
+        break;
     case LyricsBackend::Auto:
     default:
         tryLocal(reqId);
@@ -599,7 +639,16 @@ void Lyrics::chainNext(LyricsBackend justFailed, int reqId) {
     }
     switch (justFailed) {
     case LyricsBackend::Local:
-        tryLrclib(reqId);
+        tryYouTube(reqId);
+        return;
+    case LyricsBackend::YouTube:
+        if (m_restored.isValid() && m_restored.backend() != LyricsBackend::YouTube) {
+            m_settingFromPrefs = true;
+            setSelectedCandidate(m_restored);
+            m_settingFromPrefs = false;
+        } else {
+            tryLrclib(reqId);
+        }
         return;
     case LyricsBackend::LRCLIB:
         tryNetEase(reqId);
@@ -858,6 +907,249 @@ void Lyrics::tryNetEase(int reqId) {
     });
 }
 
+void Lyrics::tryYouTube(int reqId, bool authRetried) {
+    if (reqId != m_currentRequestId) {
+        return;
+    }
+    if (m_pearDenied) {
+        chainNext(LyricsBackend::YouTube, reqId);
+        return;
+    }
+
+    setBackend(LyricsBackend::YouTube);
+
+    // MPRIS doesn't expose the video id, so ask Pear Desktop for it
+    QHash<QByteArray, QByteArray> headers;
+    if (!m_pearToken.isEmpty()) {
+        headers.insert("Authorization"_ba, "Bearer "_ba + m_pearToken.toUtf8());
+    }
+    auto* reply = getJson(QUrl(k_pearApi + u"/api/v1/song"_s), headers);
+    trackReply(reqId, reply);
+
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, reqId, authRetried] {
+        reply->deleteLater();
+        if (reqId != m_currentRequestId) {
+            return;
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 401 && !authRetried) {
+            requestPearToken(reqId);
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError || status != 200) {
+            qCDebug(lcLyrics) << "pear /song error:" << status << reply->errorString();
+            chainNext(LyricsBackend::YouTube, reqId);
+            return;
+        }
+        const QJsonObject song = QJsonDocument::fromJson(reply->readAll()).object();
+        const QString videoId = song.value(u"videoId"_s).toString();
+        // Pear may be open while another player is active
+        if (videoId.isEmpty() || metadataKey(song.value(u"title"_s).toString()) != metadataKey(m_title)) {
+            qCDebug(lcLyrics) << "pear is playing a different track:" << song.value(u"title"_s).toString();
+            chainNext(LyricsBackend::YouTube, reqId);
+            return;
+        }
+        fetchYouTubeLyrics(videoId, reqId);
+    });
+}
+
+void Lyrics::requestPearToken(int reqId) {
+    // Skip YouTube for tracks played while Pear is still asking the user
+    if (m_pearAuthPending) {
+        chainNext(LyricsBackend::YouTube, reqId);
+        return;
+    }
+    m_pearAuthPending = true;
+
+    // Pear asks the user to allow this client once, then remembers it. Not tracked with the
+    // request so a track change while the dialog is open doesn't abort it.
+    auto* reply = postJson(QUrl(k_pearApi + u"/auth/"_s + k_pearClientId), {});
+
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, reqId] {
+        reply->deleteLater();
+        m_pearAuthPending = false;
+        const QString token = QJsonDocument::fromJson(reply->readAll()).object().value(u"accessToken"_s).toString();
+        if (!token.isEmpty()) {
+            m_pearToken = token;
+            QDir().mkpath(stateDir());
+            QSaveFile out(pearTokenPath());
+            if (out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+                out.write(token.toUtf8());
+                out.commit();
+            }
+        } else if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 403) {
+            qCWarning(lcLyrics) << "pear denied API access";
+            m_pearDenied = true;
+        }
+
+        if (reqId != m_currentRequestId) {
+            return;
+        }
+        if (token.isEmpty()) {
+            chainNext(LyricsBackend::YouTube, reqId);
+        } else {
+            tryYouTube(reqId, true);
+        }
+    });
+}
+
+void Lyrics::fetchYouTubeLyrics(const QString& videoId, int reqId) {
+    const auto select = [this, videoId](const QVector<LyricLine>& lines) {
+        setLines(lines, LyricsBackend::YouTube);
+        m_selected = LyricCandidate(LyricsBackend::YouTube, videoId, m_title, m_artist, m_album, m_duration);
+        appendCandidates({ m_selected });
+        emit selectedCandidateChanged();
+        if (!m_settingFromPrefs) {
+            persistTrackPrefs();
+        }
+        setLoading(false);
+    };
+
+    const auto cachedLines = parseLrc(readCachedLrc(LyricsBackend::YouTube, videoId));
+    if (!cachedLines.isEmpty()) {
+        select(cachedLines);
+        return;
+    }
+
+    // Same flow as the YouTube Music app: the watch page links a lyrics tab, which is browsed for the lyrics
+    QJsonObject next{ { u"videoId"_s, videoId } };
+    next.insert(u"context"_s, innertubeContext(u"WEB_REMIX"_s, u"1.20241127.01.00"_s));
+    auto* reply = postJson(innertubeUrl(u"next"_s), next, youTubeHeaders());
+    trackReply(reqId, reply);
+
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, reqId, videoId, select] {
+        reply->deleteLater();
+        if (reqId != m_currentRequestId) {
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError) {
+            qCDebug(lcLyrics) << "youtube /next error:" << reply->errorString();
+            chainNext(LyricsBackend::YouTube, reqId);
+            return;
+        }
+        const QJsonArray tabs = QJsonDocument::fromJson(reply->readAll())
+                                    .object()
+                                    .value(u"contents"_s)
+                                    .toObject()
+                                    .value(u"singleColumnMusicWatchNextResultsRenderer"_s)
+                                    .toObject()
+                                    .value(u"tabbedRenderer"_s)
+                                    .toObject()
+                                    .value(u"watchNextTabbedResultsRenderer"_s)
+                                    .toObject()
+                                    .value(u"tabs"_s)
+                                    .toArray();
+        QString browseId;
+        for (const auto& tab : tabs) {
+            const QJsonObject endpoint = tab.toObject()
+                                             .value(u"tabRenderer"_s)
+                                             .toObject()
+                                             .value(u"endpoint"_s)
+                                             .toObject()
+                                             .value(u"browseEndpoint"_s)
+                                             .toObject();
+            const QString pageType = endpoint.value(u"browseEndpointContextSupportedConfigs"_s)
+                                         .toObject()
+                                         .value(u"browseEndpointContextMusicConfig"_s)
+                                         .toObject()
+                                         .value(u"pageType"_s)
+                                         .toString();
+            if (pageType == u"MUSIC_PAGE_TYPE_TRACK_LYRICS"_s) {
+                browseId = endpoint.value(u"browseId"_s).toString();
+                break;
+            }
+        }
+        if (browseId.isEmpty()) {
+            qCDebug(lcLyrics) << "youtube: no lyrics for" << videoId;
+            chainNext(LyricsBackend::YouTube, reqId);
+            return;
+        }
+
+        // Only the mobile app client gets timed lyrics; the web client gets plain text
+        QJsonObject browse{ { u"browseId"_s, browseId } };
+        browse.insert(u"context"_s, innertubeContext(u"26"_s, u"7.01.05"_s));
+        auto* browseReply = postJson(innertubeUrl(u"browse"_s), browse, youTubeHeaders());
+        trackReply(reqId, browseReply);
+
+        QObject::connect(browseReply, &QNetworkReply::finished, this, [this, browseReply, reqId, videoId, select] {
+            browseReply->deleteLater();
+            if (reqId != m_currentRequestId) {
+                return;
+            }
+            if (browseReply->error() != QNetworkReply::NoError) {
+                qCDebug(lcLyrics) << "youtube /browse error:" << browseReply->errorString();
+                chainNext(LyricsBackend::YouTube, reqId);
+                return;
+            }
+            const QJsonObject contents =
+                QJsonDocument::fromJson(browseReply->readAll()).object().value(u"contents"_s).toObject();
+            const QJsonArray timed = contents.value(u"elementRenderer"_s)
+                                         .toObject()
+                                         .value(u"newElement"_s)
+                                         .toObject()
+                                         .value(u"type"_s)
+                                         .toObject()
+                                         .value(u"componentType"_s)
+                                         .toObject()
+                                         .value(u"model"_s)
+                                         .toObject()
+                                         .value(u"timedLyricsModel"_s)
+                                         .toObject()
+                                         .value(u"lyricsData"_s)
+                                         .toObject()
+                                         .value(u"timedLyricsData"_s)
+                                         .toArray();
+
+            // Stored as LRC so the cache and candidate selection work like the other backends
+            QString lrc;
+            for (const auto& value : timed) {
+                const QJsonObject line = value.toObject();
+                const qint64 ms =
+                    line.value(u"cueRange"_s).toObject().value(u"startTimeMilliseconds"_s).toString().toLongLong();
+                QString text = line.value(u"lyricLine"_s).toString().trimmed();
+                if (text == u"♪"_s) {
+                    text.clear();
+                }
+                lrc += u"[%1:%2.%3]%4\n"_s.arg(ms / 60000, 2, 10, QChar(u'0'))
+                           .arg(ms / 1000 % 60, 2, 10, QChar(u'0'))
+                           .arg(ms % 1000 / 10, 2, 10, QChar(u'0'))
+                           .arg(text);
+            }
+            const auto lines = parseLrc(lrc);
+            if (!lines.isEmpty()) {
+                writeCachedLrc(LyricsBackend::YouTube, videoId, lrc);
+                select(lines);
+                return;
+            }
+
+            const QJsonArray runs = contents.value(u"sectionListRenderer"_s)
+                                        .toObject()
+                                        .value(u"contents"_s)
+                                        .toArray()
+                                        .first()
+                                        .toObject()
+                                        .value(u"musicDescriptionShelfRenderer"_s)
+                                        .toObject()
+                                        .value(u"description"_s)
+                                        .toObject()
+                                        .value(u"runs"_s)
+                                        .toArray();
+            QString plain;
+            for (const auto& run : runs) {
+                plain += run.toObject().value(u"text"_s).toString();
+            }
+            // Official plain lyrics beat a search match, but keep looking for synced ones
+            if (!plain.trimmed().isEmpty()) {
+                m_plainText = plain;
+                m_plainScore = 0.0;
+                m_plainCandidate =
+                    LyricCandidate(LyricsBackend::YouTube, videoId, m_title, m_artist, m_album, m_duration);
+            }
+            chainNext(LyricsBackend::YouTube, reqId);
+        });
+    });
+}
+
 void Lyrics::searchLrclibCandidates(int reqId) {
     QUrl url(u"https://lrclib.net/api/search"_s);
     QUrlQuery q;
@@ -1014,28 +1306,30 @@ void Lyrics::fetchNetEaseLyricsById(const QString& id, int reqId) {
     });
 }
 
-qint64 Lyrics::bestNetEaseMatch(const QJsonArray& songs, bool matchTitle) const {
+qint64 Lyrics::bestNetEaseMatch(const QJsonArray& songs, bool matchTitle, bool matchArtist) const {
     // Match title as well as all artists; don't select a different song by
     // the same artist just because it appears first in search results.
-    // Without title matching, trust the search ranking and take the first hit.
+    // Matching only the artist, trust the search ranking and take the first hit; matching
+    // neither, the closest duration is the best signal left.
     qint64 bestId = -1;
     qreal bestDifference = std::numeric_limits<qreal>::max();
     for (const auto& value : songs) {
         const QJsonObject song = value.toObject();
         const qreal duration = song.value(u"duration"_s).toDouble() / 1000.0;
-        if ((matchTitle && metadataKey(song.value(u"name"_s).toString()) != metadataKey(m_title)) ||
+        if ((matchTitle &&
+                metadataKey(baseTitle(song.value(u"name"_s).toString())) != metadataKey(baseTitle(m_title))) ||
             !durationMatches(m_duration, duration)) {
             continue;
         }
         const QJsonArray artists = song.value(u"artists"_s).toArray();
-        const bool matches = std::ranges::any_of(artists, [this](const QJsonValue& artist) {
+        const bool matches = !matchArtist || std::ranges::any_of(artists, [this](const QJsonValue& artist) {
             return artistMatches(m_artist, artist.toObject().value(u"name"_s).toString());
         });
         const qreal difference = m_duration > 0 ? qAbs(m_duration - duration) : 0.0;
         if (matches && difference < bestDifference) {
             bestId = static_cast<qint64>(song.value(u"id"_s).toDouble());
             bestDifference = difference;
-            if (!matchTitle) {
+            if (!matchTitle && matchArtist) {
                 break;
             }
         }
@@ -1058,7 +1352,7 @@ void Lyrics::loadExtras() {
 
     QUrl url(u"https://music.163.com/api/search/get"_s);
     QUrlQuery q;
-    q.addQueryItem(u"s"_s, simplifiedMetadata(u"%1 %2"_s.arg(m_title, m_artist)));
+    q.addQueryItem(u"s"_s, simplifiedMetadata(u"%1 %2"_s.arg(baseTitle(m_title), m_artist)));
     q.addQueryItem(u"type"_s, u"1"_s);
     q.addQueryItem(u"limit"_s, u"20"_s);
     url.setQuery(q);
@@ -1078,20 +1372,18 @@ void Lyrics::loadExtras() {
         const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
         const QJsonArray songs = doc.object().value(u"result"_s).toObject().value(u"songs"_s).toArray();
         // Player titles are often romanized (e.g. "Kataomoi" for カタオモイ), so fall back to
-        // artist + duration, then duration alone; applyExtras rejects the result if the lyrics don't line up.
+        // artist + duration, then title + duration for covers missing from NetEase (same lyrics),
+        // then duration alone for a romanized artist (e.g. "Yuuri" for 優里).
+        // applyExtras rejects the result if the lyrics don't line up.
         qint64 id = bestNetEaseMatch(songs);
         if (id < 0) {
             id = bestNetEaseMatch(songs, false);
         }
         if (id < 0) {
-            // Artist may be romanized too (e.g. "Yuuri" for 優里), so take the first hit by duration
-            for (const auto& value : songs) {
-                const QJsonObject song = value.toObject();
-                if (durationMatches(m_duration, song.value(u"duration"_s).toDouble() / 1000.0)) {
-                    id = static_cast<qint64>(song.value(u"id"_s).toDouble());
-                    break;
-                }
-            }
+            id = bestNetEaseMatch(songs, true, false);
+        }
+        if (id < 0) {
+            id = bestNetEaseMatch(songs, false, false);
         }
         if (id >= 0) {
             fetchExtras(QString::number(id), reqId);
@@ -1290,6 +1582,17 @@ QNetworkReply* Lyrics::getJson(const QUrl& url, const QHash<QByteArray, QByteArr
     return m_nam->get(req);
 }
 
+QNetworkReply* Lyrics::postJson(
+    const QUrl& url, const QJsonObject& body, const QHash<QByteArray, QByteArray>& headers) {
+    QNetworkRequest req(url);
+    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json"_ba);
+    req.setRawHeader("Accept"_ba, "application/json"_ba);
+    for (auto it = headers.constBegin(); it != headers.constEnd(); ++it) {
+        req.setRawHeader(it.key(), it.value());
+    }
+    return m_nam->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
+}
+
 void Lyrics::onPreferredBackendConfigChanged() {
     const LyricsBackend desired = config::ConfigSingleton::instance()->services()->lyricsBackend();
     if (desired == m_preferredBackend) {
@@ -1393,6 +1696,8 @@ QString Lyrics::backendKey(LyricsBackend value) {
         return u"LRCLIB"_s;
     case LyricsBackend::NetEase:
         return u"NetEase"_s;
+    case LyricsBackend::YouTube:
+        return u"YouTube"_s;
     case LyricsBackend::Auto:
     default:
         return u"Auto"_s;
@@ -1409,6 +1714,9 @@ LyricsBackend Lyrics::backendFromKey(const QString& key) {
     if (key.compare(u"NetEase"_s, Qt::CaseInsensitive) == 0) {
         return LyricsBackend::NetEase;
     }
+    if (key.compare(u"YouTube"_s, Qt::CaseInsensitive) == 0) {
+        return LyricsBackend::YouTube;
+    }
     return LyricsBackend::Auto;
 }
 
@@ -1421,6 +1729,10 @@ const QString& Lyrics::stateDir() {
         return state + u"/caelestia/lyrics"_s;
     }();
     return k_dir;
+}
+
+QString Lyrics::pearTokenPath() {
+    return stateDir() + u"/pear-token"_s;
 }
 
 const QString& Lyrics::cacheDir() {

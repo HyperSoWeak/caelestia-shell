@@ -21,7 +21,7 @@
 > - **Bar:** each monitor's active window title shows that monitor's own window, not the globally focused one
 > - **Launcher:** window switcher mode (`>window`, or `caelestia shell launcher windows`)
 > - **Battery:** smoothed time-to-empty, read from `$XDG_RUNTIME_DIR/battery-estimate.json`, with UPower as the fallback
-> - **Lyrics:** plain (unsynced) lyrics fallback, lrclib search, OpenCC Traditional/Simplified matching. Requires `opencc`.
+> - **Lyrics:** YouTube Music official lyrics via Pear Desktop's API server, plain (unsynced) lyrics fallback, lrclib search, OpenCC Traditional/Simplified matching. Requires `opencc`.
 > - **Screenshot picker:** capture mode menu (full screen / window / region) via `caelestia shell picker openFreezeMenu`
 > - **Lock:** fingerprint auth restarts after resume from suspend
 > - **Bluetooth:** devices without a name are hidden
