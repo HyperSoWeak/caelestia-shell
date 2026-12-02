@@ -472,9 +472,8 @@ void Lyrics::setPlainLyrics(const QString& text, LyricsBackend source) {
 void Lyrics::rememberPlainLyrics(const QJsonObject& candidate) {
     const QString text = candidate.value(u"plainLyrics"_s).toString();
     const qreal duration = candidate.value(u"duration"_s).toDouble();
-    if (text.trimmed().isEmpty() || metadataKey(candidate.value(u"trackName"_s).toString()) != metadataKey(m_title) ||
-        !artistMatches(m_artist, candidate.value(u"artistName"_s).toString()) ||
-        !durationMatches(m_duration, duration)) {
+    if (text.trimmed().isEmpty() || !titleMatches(candidate.value(u"trackName"_s).toString()) ||
+        !artistMatchesTrack(candidate.value(u"artistName"_s).toString()) || !durationMatches(m_duration, duration)) {
         return;
     }
     const qreal score = (m_duration > 0 ? qAbs(m_duration - duration) : 0.0) +
@@ -582,6 +581,8 @@ void Lyrics::doLoad() {
     m_plainText.clear();
     m_plainCandidate = {};
     m_plainScore = std::numeric_limits<qreal>::max();
+    m_altTitle.clear();
+    m_altNames.clear();
 
     // Restore per-track prefs (offset, last-selected backend/id)
     m_settingFromPrefs = true;
@@ -797,19 +798,32 @@ void Lyrics::tryLrclib(int reqId) {
     });
 }
 
-void Lyrics::tryLrclibSearch(int reqId, bool simplified) {
+void Lyrics::tryLrclibSearch(int reqId, int attempt) {
     if (reqId != m_currentRequestId) {
         return;
     }
     // Artist/script differences and inaccurate album tags can make /get miss a
-    // synced entry. Search the title, then validate all candidates locally.
+    // synced entry. Search the title (simplified, then YouTube's original-language
+    // title), then validate all candidates locally.
+    QStringList queries{ m_title };
+    if (simplifiedMetadata(m_title) != m_title) {
+        queries.append(simplifiedMetadata(m_title));
+    }
+    if (!m_altTitle.isEmpty()) {
+        queries.append(m_altTitle);
+    }
+    if (attempt >= queries.size()) {
+        chainNext(LyricsBackend::LRCLIB, reqId);
+        return;
+    }
+
     QUrl url(u"https://lrclib.net/api/search"_s);
     QUrlQuery query;
-    query.addQueryItem(u"q"_s, simplified ? simplifiedMetadata(m_title) : m_title);
+    query.addQueryItem(u"q"_s, queries.at(attempt));
     url.setQuery(query);
     auto* reply = getJson(url, lrclibHeaders());
     trackReply(reqId, reply);
-    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, reqId, simplified] {
+    QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, reqId, attempt] {
         reply->deleteLater();
         if (reqId != m_currentRequestId) {
             return;
@@ -824,8 +838,8 @@ void Lyrics::tryLrclibSearch(int reqId, bool simplified) {
                 const QString lrc = candidate.value(u"syncedLyrics"_s).toString();
                 const qreal duration = candidate.value(u"duration"_s).toDouble();
                 if (lrc.isEmpty() || parseLrc(lrc).isEmpty() ||
-                    metadataKey(candidate.value(u"trackName"_s).toString()) != metadataKey(m_title) ||
-                    !artistMatches(m_artist, candidate.value(u"artistName"_s).toString()) ||
+                    !titleMatches(candidate.value(u"trackName"_s).toString()) ||
+                    !artistMatchesTrack(candidate.value(u"artistName"_s).toString()) ||
                     !durationMatches(m_duration, duration)) {
                     continue;
                 }
@@ -839,11 +853,7 @@ void Lyrics::tryLrclibSearch(int reqId, bool simplified) {
             }
         }
         if (best.isEmpty()) {
-            if (!simplified && simplifiedMetadata(m_title) != m_title) {
-                tryLrclibSearch(reqId, true);
-            } else {
-                chainNext(LyricsBackend::LRCLIB, reqId);
-            }
+            tryLrclibSearch(reqId, attempt + 1);
             return;
         }
         const QString id = QString::number(static_cast<qint64>(best.value(u"id"_s).toDouble()));
@@ -949,6 +959,18 @@ void Lyrics::tryYouTube(int reqId, bool authRetried) {
             chainNext(LyricsBackend::YouTube, reqId);
             return;
         }
+
+        // Original-language title and names (e.g. 彼岸花 / うぴ子 for "UPIKO - Red Spider Lily"),
+        // so other backends can match romanized metadata
+        const QString altTitle = song.value(u"alternativeTitle"_s).toString();
+        if (metadataKey(altTitle) != metadataKey(m_title)) {
+            m_altTitle = altTitle;
+            m_altNames.append(altTitle);
+        }
+        for (const auto& tag : song.value(u"tags"_s).toArray()) {
+            m_altNames.append(tag.toString());
+        }
+
         fetchYouTubeLyrics(videoId, reqId);
     });
 }
@@ -1306,6 +1328,28 @@ void Lyrics::fetchNetEaseLyricsById(const QString& id, int reqId) {
     });
 }
 
+bool Lyrics::titleMatches(const QString& title) const {
+    const QString key = metadataKey(baseTitle(title));
+    if (key.isEmpty()) {
+        return false;
+    }
+    if (key == metadataKey(baseTitle(m_title))) {
+        return true;
+    }
+    return std::ranges::any_of(m_altNames, [&key](const QString& name) {
+        return metadataKey(baseTitle(name)) == key;
+    });
+}
+
+bool Lyrics::artistMatchesTrack(const QString& artist) const {
+    if (artistMatches(m_artist, artist)) {
+        return true;
+    }
+    return std::ranges::any_of(m_altNames, [&artist](const QString& name) {
+        return artistMatches(name, artist);
+    });
+}
+
 qint64 Lyrics::bestNetEaseMatch(const QJsonArray& songs, bool matchTitle, bool matchArtist) const {
     // Match title as well as all artists; don't select a different song by
     // the same artist just because it appears first in search results.
@@ -1316,14 +1360,12 @@ qint64 Lyrics::bestNetEaseMatch(const QJsonArray& songs, bool matchTitle, bool m
     for (const auto& value : songs) {
         const QJsonObject song = value.toObject();
         const qreal duration = song.value(u"duration"_s).toDouble() / 1000.0;
-        if ((matchTitle &&
-                metadataKey(baseTitle(song.value(u"name"_s).toString())) != metadataKey(baseTitle(m_title))) ||
-            !durationMatches(m_duration, duration)) {
+        if ((matchTitle && !titleMatches(song.value(u"name"_s).toString())) || !durationMatches(m_duration, duration)) {
             continue;
         }
         const QJsonArray artists = song.value(u"artists"_s).toArray();
         const bool matches = !matchArtist || std::ranges::any_of(artists, [this](const QJsonValue& artist) {
-            return artistMatches(m_artist, artist.toObject().value(u"name"_s).toString());
+            return artistMatchesTrack(artist.toObject().value(u"name"_s).toString());
         });
         const qreal difference = m_duration > 0 ? qAbs(m_duration - duration) : 0.0;
         if (matches && difference < bestDifference) {
@@ -1826,7 +1868,12 @@ QVector<LyricLine> Lyrics::parseLrc(const QString& text) {
         return result;
     }
 
-    static const QRegularExpression k_timeRegex(u"\\[(\\d+):(\\d+(?:\\.\\d+)?)\\]"_s);
+    // Some NetEase lyrics use ':' before the fraction, e.g. [00:08:14]
+    static const QRegularExpression k_timeRegex(u"\\[(\\d+):(\\d+)(?:[.:](\\d+))?\\]"_s);
+    const auto timeOf = [](const QRegularExpressionMatch& m) {
+        const qreal fraction = m.captured(3).isEmpty() ? 0.0 : (u"0."_s + m.captured(3)).toDouble();
+        return m.captured(1).toInt() * 60.0 + m.captured(2).toInt() + fraction;
+    };
     static const QStringList k_creditKeywords = {
         u"作词"_s,
         u"作曲"_s,
@@ -1859,7 +1906,7 @@ QVector<LyricLine> Lyrics::parseLrc(const QString& text) {
         lyric.replace(k_timeRegex, QString());
         lyric = lyric.trimmed();
 
-        const qreal firstTime = matches.first().captured(1).toInt() * 60.0 + matches.first().captured(2).toDouble();
+        const qreal firstTime = timeOf(matches.first());
 
         if (firstTime < 20.0) {
             bool isCredit = false;
@@ -1875,7 +1922,7 @@ QVector<LyricLine> Lyrics::parseLrc(const QString& text) {
         }
 
         for (const auto& m : matches) {
-            const qreal t = m.captured(1).toInt() * 60.0 + m.captured(2).toDouble();
+            const qreal t = timeOf(m);
             result.append(LyricLine{ .time = t, .text = lyric });
         }
     }

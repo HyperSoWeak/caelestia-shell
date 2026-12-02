@@ -99,7 +99,7 @@ private:
 
     void tryLocal(int reqId);
     void tryLrclib(int reqId);
-    void tryLrclibSearch(int reqId, bool simplified = false);
+    void tryLrclibSearch(int reqId, int attempt = 0);
     void tryNetEase(int reqId);
     void tryYouTube(int reqId, bool authRetried = false);
     void requestPearToken(int reqId);
@@ -111,6 +111,8 @@ private:
     void fetchLrclibById(const QString& id, int reqId);
     void fetchNetEaseLyricsById(const QString& id, int reqId);
     void fetchYouTubeLyrics(const QString& videoId, int reqId);
+    [[nodiscard]] bool titleMatches(const QString& title) const;
+    [[nodiscard]] bool artistMatchesTrack(const QString& artist) const;
     [[nodiscard]] qint64 bestNetEaseMatch(
         const QJsonArray& songs, bool matchTitle = true, bool matchArtist = true) const;
 
@@ -181,6 +183,9 @@ private:
     QString m_title;
     QString m_album;
     qreal m_duration = 0.0;
+    // From Pear Desktop: YouTube's original-language title and tags (artist/title spellings)
+    QString m_altTitle;
+    QStringList m_altNames;
 
     int m_currentRequestId = 0;
     QHash<int, QList<QPointer<QNetworkReply>>> m_pendingReplies;

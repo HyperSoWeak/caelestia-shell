@@ -88,6 +88,8 @@ Sources: `modules/lock/`, `daemons/IdleMonitors.qml`, `assets/pam.d/fprint`.
   `caelestia-shell` once; the token is stored in
   `~/.local/state/caelestia/lyrics/pear-token`. Auto order: local, YouTube Music,
   the saved per-track choice, lrclib, NetEase.
+- Uses Pear's original-language title and tags (e.g. 彼岸花 / うぴ子 for
+  "UPIKO - Red Spider Lily") to match romanized metadata in other backends.
 - Provides a floating lyrics panel, with dragging, resizing, and optional
   romanization and translation for Japanese tracks. Auxiliary lines are aligned
   with the primary lyrics using fuzzy matching.
