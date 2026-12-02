@@ -288,6 +288,11 @@ PageBase {
             text: qsTr("Configuration")
         }
 
+        ConfirmBar {
+            Layout.fillWidth: true
+            Layout.bottomMargin: Tokens.spacing.small
+        }
+
         ToggleRow {
             Layout.fillWidth: true
             first: true
