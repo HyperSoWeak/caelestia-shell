@@ -46,6 +46,7 @@ MouseArea {
     cursorShape: expanded ? Qt.ArrowCursor : undefined
     onClicked: expanded = false
 
+    visible: opacity > 0
     opacity: expanded ? 1 : 0
     layer.enabled: opacity < 1
 
@@ -99,7 +100,8 @@ MouseArea {
 
         MouseArea {
             anchors.fill: parent
-            hoverEnabled: true
+            enabled: root.expanded
+            hoverEnabled: root.expanded
             onWheel: e => e.accepted = true
         }
 
