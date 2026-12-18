@@ -159,8 +159,9 @@ The following are machine setup, not files distributed by this fork:
 
 ## Build and apply
 
-`shell.qml` currently hard-codes `/home/hyper/.local/share/caelestia/lyrics-qml`
-in `QML_IMPORT_PATH`. Adapt that path before using another account.
+The shell finds the plugin through `QML_IMPORT_PATH`, which the Hyprland config
+sets to `$HOME/.local/share/caelestia/lyrics-qml:/usr/lib/qt6/qml`. Launch the
+shell from that session (or export the same value) so the plugin is found.
 
 From the repository root:
 
